@@ -12,6 +12,18 @@ enum Theme {
                                          startPoint: .topLeading, endPoint: .bottomTrailing)
     static let cardGradient = LinearGradient(colors: [Color(red: 0.10, green: 0.10, blue: 0.18), primary],
                                              startPoint: .topLeading, endPoint: .bottomTrailing)
+    static func cardGradient(style: Int) -> LinearGradient {
+        let palettes: [[Color]] = [
+            [Color(red: 0.10, green: 0.10, blue: 0.18), Color(red: 0.42, green: 0.27, blue: 0.95)],
+            [Color(red: 0.05, green: 0.05, blue: 0.08), Color(red: 0.30, green: 0.30, blue: 0.36)],
+            [Color(red: 0.95, green: 0.35, blue: 0.45), Color(red: 0.98, green: 0.62, blue: 0.30)],
+            [Color(red: 0.10, green: 0.60, blue: 0.55), Color(red: 0.15, green: 0.40, blue: 0.80)],
+            [Color(red: 0.55, green: 0.25, blue: 0.85), Color(red: 0.95, green: 0.40, blue: 0.75)]
+        ]
+        let colors = palettes[abs(style) % palettes.count]
+        return LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+
     static let frozenGradient = LinearGradient(colors: [Color.gray.opacity(0.8), Color(red: 0.55, green: 0.75, blue: 0.9)],
                                                startPoint: .topLeading, endPoint: .bottomTrailing)
 }
@@ -61,6 +73,10 @@ extension TxCategory {
         case .entretenimiento: return .purple
         case .salud: return .red
         case .ahorro: return .teal
+        case .credito: return .indigo
+        case .tarjeta: return .mint
+        case .recarga: return .cyan
+        case .cashback: return .pink
         case .otros: return .gray
         }
     }
