@@ -453,3 +453,79 @@ struct TransactionInfoCard: View {
         }
     }
 }
+
+// MARK: - Recargas de celular
+
+struct RechargeView: View {
+    @EnvironmentObject var store: BankStore
+    @Environment(\.dismiss) private var dismiss
+
+    private let carriers = ["Operador Uno", "Operador Dos", "Operador Tres"]
+    private let amounts: [Double] = [20, 50, 100, 150, 200, 300, 500]
+
+    @State private var phone = ""
+    @State private var carrier = "Operador Uno"
+    @State private var amount: Double = 100
+    @State private var error: String?
+    @State private var receipt: Transaction?
+
+    var body: some View {
+        NavigationStack {
+            if let receipt {
+                ReceiptView(tx: receipt, subtitle: "Recarga exitosa") { dismiss() }
+            } else {
+                Form {
+                    Section("Número") {
+                        TextField("Celular (10 dígitos)", text: $phone)
+                            .keyboardType(.phonePad)
+                            .onChange(of: phone) { v in phone = String(v.filter(\.isNumber).prefix(10)) }
+                        Button("Usar mi número") { phone = store.data.profile.phone }
+                    }
+                    Section("Compañía") {
+                        Picker("Compañía", selection: $carrier) {
+                            ForEach(carriers, id: \.self) { Text($0) }
+                        }
+                        .pickerStyle(.segmented)
+                    }
+                    Section("Monto") {
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4), spacing: 10) {
+                            ForEach(amounts, id: \.self) { a in
+                                Button {
+                                    amount = a
+                                } label: {
+                                    Text("$\(Int(a))")
+                                        .font(.subheadline.bold())
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 10)
+                                        .background(amount == a ? Theme.primary : Color(.tertiarySystemFill),
+                                                    in: RoundedRectangle(cornerRadius: 10))
+                                        .foregroundStyle(amount == a ? Color.white : Color.primary)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                    if let error { Section { Text(error).foregroundStyle(.red) } }
+                    Section {
+                        Button("Recargar $\(Int(amount))") {
+                            do {
+                                let tx = try store.recharge(phone: phone, carrier: carrier, amount: amount)
+                                Haptics.success()
+                                withAnimation { receipt = tx }
+                            } catch {
+                                Haptics.error()
+                                self.error = error.localizedDescription
+                            }
+                        }
+                        .disabled(phone.count != 10)
+                    } footer: {
+                        Text("Recarga simulada: no llega saldo a ningún celular.")
+                    }
+                }
+                .navigationTitle("Recargas")
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cerrar") { dismiss() } } }
+            }
+        }
+    }
+}
