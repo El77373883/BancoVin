@@ -14,30 +14,96 @@ jobs:
       - name: Ver archivos del repositorio
         run: find . -path ./.git -prune -o -type f -print | sort
 
-      - name: Buscar project.yml
+      - name: Preparar proyecto (crea project.yml automáticamente)
         run: |
-          SPEC=$(find . -path ./.git -prune -o -iname 'project*.yml' -print | head -n 1)
-          if [ -z "$SPEC" ]; then
-            echo "::error::No encontré project.yml en el repositorio. Revisa que esté subido y que se llame exactamente project.yml"
+          set -e
+          APP_FILE=$(find . -path ./.git -prune -o -name 'BancoVinApp.swift' -print | head -n 1)
+          if [ -z "$APP_FILE" ]; then
+            echo "::error::No encontré BancoVinApp.swift. Sube los archivos .swift al repositorio."
             exit 1
           fi
-          DIR=$(dirname "$SPEC")
-          if [ "$(basename "$SPEC")" != "project.yml" ]; then
-            mv "$SPEC" "$DIR/project.yml"
+
+          # Junta todo el código en una sola carpeta, sin importar cómo se subió
+          SRC=BancoVinSrc
+          rm -rf "$SRC"
+          mkdir -p "$SRC"
+          find . -path ./.git -prune -o -path "./$SRC" -prune -o -name '*.swift' -print | while read -r f; do
+            cp "$f" "$SRC/"
+          done
+          ASSETS=$(find . -path ./.git -prune -o -type d -name 'Assets.xcassets' -print | head -n 1)
+          if [ -n "$ASSETS" ]; then
+            cp -R "$ASSETS" "$SRC/"
+          else
+            # Si el ícono se subió suelto, armamos el catálogo
+            PNG=$(find . -path ./.git -prune -o -iname 'icon*.png' -print | head -n 1)
+            if [ -n "$PNG" ]; then
+              mkdir -p "$SRC/Assets.xcassets/AppIcon.appiconset"
+              cp "$PNG" "$SRC/Assets.xcassets/AppIcon.appiconset/icon.png"
+              echo '{ "info" : { "author" : "xcode", "version" : 1 } }' > "$SRC/Assets.xcassets/Contents.json"
+              echo '{ "images" : [ { "filename" : "icon.png", "idiom" : "universal", "platform" : "ios", "size" : "1024x1024" } ], "info" : { "author" : "xcode", "version" : 1 } }' > "$SRC/Assets.xcassets/AppIcon.appiconset/Contents.json"
+            fi
           fi
-          echo "Proyecto encontrado en: $DIR"
-          echo "PROJECT_DIR=$DIR" >> "$GITHUB_ENV"
+          echo "Archivos de código:"
+          find "$SRC" -type f | sort
+
+          ICON_SETTING=""
+          if find "$SRC" -type d -name 'AppIcon.appiconset' | grep -q . && \
+             find "$SRC" -path '*AppIcon.appiconset*' -name '*.png' | grep -q .; then
+            ICON_SETTING="        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon"
+            echo "Ícono encontrado"
+          else
+            echo "::warning::No encontré el ícono, la app se compilará sin ícono."
+          fi
+
+          cat > project.yml <<EOF
+          name: BancoVin
+          options:
+            bundleIdPrefix: com.demo
+            deploymentTarget:
+              iOS: "16.0"
+          targets:
+            BancoVin:
+              type: application
+              platform: iOS
+              sources:
+                - path: $SRC
+                  excludes:
+                    - "**/*.md"
+                    - "**/*.yml"
+              settings:
+                base:
+                  PRODUCT_BUNDLE_IDENTIFIER: com.demo.bancovin
+                  PRODUCT_NAME: BancoVin
+                  MARKETING_VERSION: "2.0"
+                  CURRENT_PROJECT_VERSION: "1"
+                  SWIFT_VERSION: "5.0"
+                  TARGETED_DEVICE_FAMILY: "1"
+                  GENERATE_INFOPLIST_FILE: YES
+                  INFOPLIST_KEY_CFBundleDisplayName: BancoVin
+                  INFOPLIST_KEY_NSFaceIDUsageDescription: "BancoVin usa Face ID para desbloquear la app."
+                  INFOPLIST_KEY_UILaunchScreen_Generation: YES
+                  INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
+                  CODE_SIGNING_ALLOWED: NO
+                  CODE_SIGNING_REQUIRED: NO
+                  CODE_SIGN_IDENTITY: ""
+          $ICON_SETTING
+          schemes:
+            BancoVin:
+              build:
+                targets:
+                  BancoVin: all
+          EOF
+          cat project.yml
 
       - name: Instalar XcodeGen
         run: brew install xcodegen
 
       - name: Generar proyecto de Xcode
-        working-directory: ${{ env.PROJECT_DIR }}
-        run: xcodegen generate
+        run: xcodegen generate --spec project.yml
 
       - name: Compilar (sin firmar)
-        working-directory: ${{ env.PROJECT_DIR }}
         run: |
+          set -o pipefail
           xcodebuild \
             -project BancoVin.xcodeproj \
             -scheme BancoVin \
@@ -48,14 +114,18 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
-            build
+            build 2>&1 | tee build.log | grep -E "error:|warning: unre|BUILD" || true
+          if ! grep -q "BUILD SUCCEEDED" build.log; then
+            echo "::error::La compilación falló. Errores:"
+            grep -E "error:" build.log | head -n 40
+            exit 1
+          fi
 
       - name: Empaquetar IPA
-        working-directory: ${{ env.PROJECT_DIR }}
         run: |
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/BancoVin.app Payload/
-          zip -qry "$GITHUB_WORKSPACE/BancoVin.ipa" Payload
+          zip -qry BancoVin.ipa Payload
 
       - name: Subir IPA
         uses: actions/upload-artifact@v4
