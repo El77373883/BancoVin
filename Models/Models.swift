@@ -1,11 +1,25 @@
 import Foundation
 
+// MARK: - Cuenta de usuario (login)
+
+struct UserAccount: Identifiable, Codable, Hashable {
+    var id: UUID = UUID()
+    var name: String
+    var email: String
+    var phone: String
+    var passwordHash: String
+    var createdAt: Date = Date()
+}
+
+// MARK: - Movimientos
+
 enum TxKind: String, Codable {
     case income, expense
 }
 
 enum TxCategory: String, Codable, CaseIterable, Identifiable {
-    case deposito, transferencia, cobro, comida, transporte, compras, servicios, entretenimiento, salud, ahorro, otros
+    case deposito, transferencia, cobro, comida, transporte, compras, servicios
+    case entretenimiento, salud, ahorro, credito, tarjeta, recarga, cashback, otros
 
     var id: String { rawValue }
 
@@ -21,6 +35,10 @@ enum TxCategory: String, Codable, CaseIterable, Identifiable {
         case .entretenimiento: return "Entretenimiento"
         case .salud: return "Salud"
         case .ahorro: return "Apartado"
+        case .credito: return "Crédito"
+        case .tarjeta: return "Pago de tarjeta"
+        case .recarga: return "Recarga"
+        case .cashback: return "Cashback"
         case .otros: return "Otros"
         }
     }
@@ -28,7 +46,7 @@ enum TxCategory: String, Codable, CaseIterable, Identifiable {
     var icon: String {
         switch self {
         case .deposito: return "arrow.down.circle.fill"
-        case .transferencia: return "arrow.left.arrow.right.circle.fill"
+        case .transferencia: return "paperplane.fill"
         case .cobro: return "qrcode"
         case .comida: return "fork.knife"
         case .transporte: return "car.fill"
@@ -37,12 +55,16 @@ enum TxCategory: String, Codable, CaseIterable, Identifiable {
         case .entretenimiento: return "gamecontroller.fill"
         case .salud: return "cross.case.fill"
         case .ahorro: return "banknote.fill"
+        case .credito: return "chart.line.uptrend.xyaxis"
+        case .tarjeta: return "creditcard.fill"
+        case .recarga: return "iphone.gen3"
+        case .cashback: return "gift.fill"
         case .otros: return "ellipsis.circle.fill"
         }
     }
 
-    /// Categorías que cuentan como gasto real en las estadísticas
-    var countsInStats: Bool { self != .ahorro }
+    /// Movimientos internos que no cuentan como ingreso o gasto real en las gráficas
+    var countsInStats: Bool { self != .ahorro && self != .tarjeta }
 }
 
 struct Transaction: Identifiable, Codable, Hashable {
@@ -75,8 +97,6 @@ struct Transaction: Identifiable, Codable, Hashable {
         self.reference = reference
         self.trackingKey = trackingKey
     }
-
-    var signedAmount: Double { kind == .income ? amount : -amount }
 }
 
 struct Contact: Identifiable, Codable, Hashable {
@@ -91,15 +111,66 @@ struct Contact: Identifiable, Codable, Hashable {
     }
 }
 
-struct CardInfo: Codable, Hashable {
+// MARK: - Tarjetas
+
+enum CardType: String, Codable {
+    case debit, credit, virtual
+
+    var title: String {
+        switch self {
+        case .debit: return "Débito"
+        case .credit: return "Crédito"
+        case .virtual: return "Virtual"
+        }
+    }
+}
+
+struct BankCard: Identifiable, Codable, Hashable {
+    var id: UUID = UUID()
+    var type: CardType
+    var nickname: String
     var number: String
     var holder: String
     var expiry: String
     var cvv: String
+    var style: Int                // índice de color
     var isFrozen: Bool = false
     var onlinePurchases: Bool = true
     var dailyLimit: Double = 10_000
+    // Solo para crédito
+    var creditLimit: Double = 0
+    var used: Double = 0
+
+    var available: Double { max(creditLimit - used, 0) }
+    var last4: String { String(number.suffix(4)) }
 }
+
+// MARK: - Préstamos
+
+struct Loan: Identifiable, Codable, Hashable {
+    var id: UUID = UUID()
+    var amount: Double
+    var months: Int
+    var annualRate: Double
+    var monthlyPayment: Double
+    var paidInstallments: Int = 0
+    var startDate: Date = Date()
+
+    var remainingInstallments: Int { max(months - paidInstallments, 0) }
+    var isPaidOff: Bool { paidInstallments >= months }
+    var progress: Double { Double(paidInstallments) / Double(max(months, 1)) }
+    var remainingTotal: Double { Double(remainingInstallments) * monthlyPayment }
+
+    /// Cuota fija (sistema francés)
+    static func payment(amount: Double, months: Int, annualRate: Double) -> Double {
+        let r = annualRate / 12
+        guard r > 0 else { return amount / Double(months) }
+        let factor = pow(1 + r, Double(months))
+        return (amount * r * factor / (factor - 1) * 100).rounded() / 100
+    }
+}
+
+// MARK: - Datos del banco por usuario
 
 struct UserProfile: Codable, Hashable {
     var name: String
@@ -116,19 +187,26 @@ struct BankData: Codable {
     var savingsGoal: Double
     var transactions: [Transaction]
     var contacts: [Contact]
-    var card: CardInfo
+    var cards: [BankCard]
+    var loans: [Loan]
+    var creditScore: Int
+    var activePromos: [String]
     var pin: String
     var useBiometrics: Bool
     var hideBalance: Bool
-    var hasOnboarded: Bool
+
+    var debitCard: BankCard? { cards.first { $0.type == .debit } }
+    var creditCard: BankCard? { cards.first { $0.type == .credit } }
 }
+
+// MARK: - Generadores de datos ficticios
 
 enum Generator {
     static func digits(_ n: Int) -> String {
         (0..<n).map { _ in String(Int.random(in: 0...9)) }.joined()
     }
 
-    static func clabe() -> String { "999" + digits(15) }  // 999 = banco ficticio
+    static func clabe() -> String { "999" + digits(15) }   // 999 = banco ficticio
 
     static func reference() -> String { digits(7) }
 
@@ -138,8 +216,8 @@ enum Generator {
         return "BVDEMO" + f.string(from: Date()) + digits(8)
     }
 
-    static func cardNumber() -> String {
-        let raw = "4000" + digits(12)
+    static func cardNumber(prefix: String = "4000") -> String {
+        let raw = prefix + digits(16 - prefix.count)
         var out = ""
         for (i, c) in raw.enumerated() {
             if i > 0 && i % 4 == 0 { out += " " }
@@ -147,56 +225,62 @@ enum Generator {
         }
         return out
     }
+
+    static func expiry(yearsAhead: Int = 4) -> String {
+        let cal = Calendar.current
+        let d = cal.date(byAdding: .year, value: yearsAhead, to: Date()) ?? Date()
+        let f = DateFormatter()
+        f.dateFormat = "MM/yy"
+        return f.string(from: d)
+    }
 }
 
 extension BankData {
-    static func sample(name: String = "Usuario Demo", pin: String = "1234") -> BankData {
+    static func newAccount(name: String, email: String, phone: String, pin: String) -> BankData {
         let cal = Calendar.current
         func daysAgo(_ d: Int, hour: Int = 12) -> Date {
             let base = cal.date(byAdding: .day, value: -d, to: Date()) ?? Date()
             return cal.date(bySettingHour: hour, minute: Int.random(in: 0...59), second: 0, of: base) ?? base
         }
 
-        let contacts = [
-            Contact(name: "Ana López", bank: "Banco Ficticio", clabe: Generator.clabe()),
-            Contact(name: "Carlos Ruiz", bank: "Banco Ejemplo", clabe: Generator.clabe()),
-            Contact(name: "Mamá", bank: "Banco Prueba", clabe: Generator.clabe())
+        let txs: [Transaction] = [
+            Transaction(title: "Bono de bienvenida", detail: "Saldo de práctica para probar la app", amount: 5000,
+                        kind: .income, category: .deposito, date: Date()),
+            Transaction(title: "Café Luna", detail: "Compra con tarjeta", amount: 68, kind: .expense, category: .comida, date: daysAgo(1, hour: 9)),
+            Transaction(title: "Depósito", detail: "Nómina (simulada)", amount: 8500, kind: .income, category: .deposito, date: daysAgo(3, hour: 8)),
+            Transaction(title: "Luz (demo)", detail: "Pago de servicio", amount: 420, kind: .expense, category: .servicios, date: daysAgo(5)),
+            Transaction(title: "Cine Estrella", detail: "Compra con tarjeta", amount: 230, kind: .expense, category: .entretenimiento, date: daysAgo(8, hour: 19)),
+            Transaction(title: "Súper Mercadito", detail: "Compra con tarjeta", amount: 860, kind: .expense, category: .compras, date: daysAgo(15)),
+            Transaction(title: "Depósito", detail: "Nómina (simulada)", amount: 8500, kind: .income, category: .deposito, date: daysAgo(33, hour: 8)),
+            Transaction(title: "Tacos El Güero", detail: "Compra con tarjeta", amount: 140, kind: .expense, category: .comida, date: daysAgo(40, hour: 22)),
+            Transaction(title: "Internet (demo)", detail: "Pago de servicio", amount: 399, kind: .expense, category: .servicios, date: daysAgo(45))
         ]
 
-        let txs: [Transaction] = [
-            Transaction(title: "Café Luna", detail: "Compra con tarjeta", amount: 68, kind: .expense, category: .comida, date: daysAgo(0, hour: 9)),
-            Transaction(title: "Ana López", detail: "Pizza del viernes", amount: 150, kind: .expense, category: .transferencia, date: daysAgo(1, hour: 21)),
-            Transaction(title: "Depósito", detail: "Nómina (simulada)", amount: 8500, kind: .income, category: .deposito, date: daysAgo(2, hour: 8)),
-            Transaction(title: "Luz CFE (demo)", detail: "Pago de servicio", amount: 420, kind: .expense, category: .servicios, date: daysAgo(4)),
-            Transaction(title: "Cine Estrella", detail: "Compra con tarjeta", amount: 230, kind: .expense, category: .entretenimiento, date: daysAgo(6, hour: 19)),
-            Transaction(title: "Taxi App", detail: "Compra en línea", amount: 95, kind: .expense, category: .transporte, date: daysAgo(8, hour: 23)),
-            Transaction(title: "Carlos Ruiz", detail: "Te devolvió lo del súper", amount: 300, kind: .income, category: .transferencia, date: daysAgo(12)),
-            Transaction(title: "Súper Mercadito", detail: "Compra con tarjeta", amount: 860, kind: .expense, category: .compras, date: daysAgo(15)),
-            Transaction(title: "Farmacia Salud", detail: "Compra con tarjeta", amount: 180, kind: .expense, category: .salud, date: daysAgo(20)),
-            Transaction(title: "Depósito", detail: "Nómina (simulada)", amount: 8500, kind: .income, category: .deposito, date: daysAgo(32, hour: 8)),
-            Transaction(title: "Internet (demo)", detail: "Pago de servicio", amount: 399, kind: .expense, category: .servicios, date: daysAgo(35)),
-            Transaction(title: "Tacos El Güero", detail: "Compra con tarjeta", amount: 140, kind: .expense, category: .comida, date: daysAgo(40, hour: 22))
-        ]
+        let debit = BankCard(type: .debit, nickname: "Tarjeta de débito",
+                             number: Generator.cardNumber(), holder: name.uppercased(),
+                             expiry: Generator.expiry(), cvv: Generator.digits(3), style: 0)
 
         return BankData(
-            profile: UserProfile(name: name,
-                                 email: "demo@bancovin.app",
-                                 phone: "55 0000 0000",
-                                 clabe: Generator.clabe(),
-                                 accountNumber: Generator.digits(10)),
-            balance: 12_480.50,
-            savings: 2_000,
+            profile: UserProfile(name: name, email: email, phone: phone,
+                                 clabe: Generator.clabe(), accountNumber: Generator.digits(10)),
+            balance: 20_342.00,
+            savings: 1_500,
             savingsGoal: 10_000,
             transactions: txs,
-            contacts: contacts,
-            card: CardInfo(number: Generator.cardNumber(),
-                           holder: name.uppercased(),
-                           expiry: "12/30",
-                           cvv: Generator.digits(3)),
+            contacts: [
+                Contact(name: "Ana López", bank: "Banco Ficticio", clabe: Generator.clabe()),
+                Contact(name: "Carlos Ruiz", bank: "Banco Ejemplo", clabe: Generator.clabe()),
+                Contact(name: "Mamá", bank: "BancoVin", clabe: Generator.clabe())
+            ],
+            cards: [debit],
+            loans: [],
+            creditScore: 680,
+            activePromos: [],
             pin: pin,
             useBiometrics: true,
-            hideBalance: false,
-            hasOnboarded: false
+            hideBalance: false
         )
     }
+
+    static let placeholder = BankData.newAccount(name: "", email: "", phone: "", pin: "0000")
 }
