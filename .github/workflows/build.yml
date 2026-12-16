@@ -2,7 +2,6 @@ name: Compilar IPA
 
 on:
   push:
-    branches: [ main ]
   workflow_dispatch:
 
 jobs:
@@ -12,17 +11,36 @@ jobs:
       - name: Descargar código
         uses: actions/checkout@v4
 
+      - name: Ver archivos del repositorio
+        run: find . -path ./.git -prune -o -type f -print | sort
+
+      - name: Buscar project.yml
+        run: |
+          SPEC=$(find . -path ./.git -prune -o -iname 'project*.yml' -print | head -n 1)
+          if [ -z "$SPEC" ]; then
+            echo "::error::No encontré project.yml en el repositorio. Revisa que esté subido y que se llame exactamente project.yml"
+            exit 1
+          fi
+          DIR=$(dirname "$SPEC")
+          if [ "$(basename "$SPEC")" != "project.yml" ]; then
+            mv "$SPEC" "$DIR/project.yml"
+          fi
+          echo "Proyecto encontrado en: $DIR"
+          echo "PROJECT_DIR=$DIR" >> "$GITHUB_ENV"
+
       - name: Instalar XcodeGen
         run: brew install xcodegen
 
       - name: Generar proyecto de Xcode
+        working-directory: ${{ env.PROJECT_DIR }}
         run: xcodegen generate
 
       - name: Compilar (sin firmar)
+        working-directory: ${{ env.PROJECT_DIR }}
         run: |
           xcodebuild \
-            -project NovaBank.xcodeproj \
-            -scheme NovaBank \
+            -project BancoVin.xcodeproj \
+            -scheme BancoVin \
             -configuration Release \
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
@@ -33,13 +51,14 @@ jobs:
             build
 
       - name: Empaquetar IPA
+        working-directory: ${{ env.PROJECT_DIR }}
         run: |
           mkdir -p Payload
-          cp -R build/Build/Products/Release-iphoneos/NovaBank.app Payload/
-          zip -qry NovaBank.ipa Payload
+          cp -R build/Build/Products/Release-iphoneos/BancoVin.app Payload/
+          zip -qry "$GITHUB_WORKSPACE/BancoVin.ipa" Payload
 
       - name: Subir IPA
         uses: actions/upload-artifact@v4
         with:
-          name: NovaBank-ipa
-          path: NovaBank.ipa
+          name: BancoVin-ipa
+          path: BancoVin.ipa
